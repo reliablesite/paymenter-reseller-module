@@ -128,6 +128,18 @@ class SyncProductFromCatalog implements ShouldQueue
             return 'frozen';
         }
 
+        // Re-attach the applicable option groups so upstream profile/build-to-order
+        // changes propagate. Best-effort; never fails the product sync. (Skipped for
+        // frozen products above, which preserve manual customizations.)
+        try {
+            \Paymenter\Extensions\Servers\ReliableSite\Support\OptionSync::attachToProduct($product, $row);
+        } catch (\Throwable $e) {
+            Log::warning('ReliableSite option attach failed during sync', [
+                'product_id' => $product->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
         // Refresh name + description from the formatter so changes upstream
         // (new CPU model, new storage, etc.) flow through to Paymenter. Admins
         // who want a custom name should freeze the product (rs_skip_price_sync=1).

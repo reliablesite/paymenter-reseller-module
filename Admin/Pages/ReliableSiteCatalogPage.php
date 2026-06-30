@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Paymenter\Extensions\Servers\ReliableSite\ReliableSite;
+use Paymenter\Extensions\Servers\ReliableSite\Support\OptionSync;
 use Paymenter\Extensions\Servers\ReliableSite\Support\ProductFormatter;
 
 class ReliableSiteCatalogPage extends Page implements HasActions, HasTable
@@ -124,6 +125,7 @@ class ReliableSiteCatalogPage extends Page implements HasActions, HasTable
                     ->tooltip('Re-fetch the ReliableSite catalog from the inventory widget (busts the 15-minute cache).')
                     ->action(function () {
                         Cache::forget('reliablesite.catalog');
+                        OptionSync::clearCache();
                         Notification::make()->title('Catalog cache cleared')->success()->send();
                     }),
                 $this->syncNowAction(),
@@ -251,8 +253,9 @@ class ReliableSiteCatalogPage extends Page implements HasActions, HasTable
             ->modalDescription('Stock is always refreshed. Prices are refreshed for non-frozen products. This bypasses the queue and runs synchronously.')
             ->modalSubmitActionLabel('Sync now')
             ->action(function () {
-                // Bust the catalog cache so we read fresh upstream data.
+                // Bust the catalog + options caches so we read fresh upstream data.
                 Cache::forget('reliablesite.catalog');
+                OptionSync::clearCache();
 
                 $stats = \Paymenter\Extensions\Servers\ReliableSite\Support\CatalogSync::run('admin');
 
@@ -420,6 +423,7 @@ class ReliableSiteCatalogPage extends Page implements HasActions, HasTable
 
                 try {
                     $product = $this->createProduct($record, $module);
+                    $this->syncOptions($module, $product, $record);
                     Notification::make()
                         ->title('Imported')
                         ->body("Created product '{$product->name}' (#{$product->id}). Edit it under Products to fine-tune.")
@@ -472,7 +476,8 @@ class ReliableSiteCatalogPage extends Page implements HasActions, HasTable
                         continue;
                     }
                     try {
-                        $this->createProduct($row, $module);
+                        $product = $this->createProduct($row, $module);
+                        $this->syncOptions($module, $product, $row);
                         $created++;
                     } catch (Exception $e) {
                         $failed++;
@@ -610,6 +615,23 @@ class ReliableSiteCatalogPage extends Page implements HasActions, HasTable
         }
 
         return $out;
+    }
+
+    /**
+     * Ensure the global option groups are synced (cached) and attach the
+     * applicable ones to a freshly imported product. Best-effort: a failure here
+     * must not undo the already-created product.
+     */
+    private function syncOptions(ReliableSite $module, Product $product, array $row): void
+    {
+        try {
+            OptionSync::importForProduct($module, $product, $row);
+        } catch (\Throwable $e) {
+            Log::warning('ReliableSite option sync failed during import', [
+                'product_id' => $product->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     private function applyMarkup(ReliableSite $module, float $base, int $cycleMonths): float

@@ -5,6 +5,7 @@ namespace Paymenter\Extensions\Servers\ReliableSite;
 use App\Classes\Extension\Server;
 use App\Models\Service;
 use Exception;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
@@ -14,6 +15,7 @@ use Illuminate\Support\Str;
 use Paymenter\Extensions\Servers\ReliableSite\Http\Controllers\ServiceManagementController;
 use Paymenter\Extensions\Servers\ReliableSite\Http\Controllers\WidgetController;
 use Paymenter\Extensions\Servers\ReliableSite\Notifications\PendingAssignmentNotification;
+use Paymenter\Extensions\Servers\ReliableSite\Support\OrderApiClient;
 use Paymenter\Extensions\Servers\ReliableSite\Support\ReliableSiteClient;
 
 class ReliableSite extends Server
@@ -164,6 +166,19 @@ class ReliableSite extends Server
                 'placeholder' => 'ops@example.com, alerts@example.com',
             ],
             [
+                'name' => 'order_api_enabled',
+                'label' => 'Enable the Order API',
+                'type' => 'checkbox',
+                'description' => 'When on, admins can place a fresh order with ReliableSite via the Order API from the Pending Orders page (in addition to assigning an existing server).',
+            ],
+            [
+                'name' => 'order_default_payment_method',
+                'label' => 'Default Order API payment method',
+                'type' => 'select',
+                'options' => $this->paymentMethodOptions(),
+                'description' => 'Payment gateway used for orders placed through the Order API. Populated from your ReliableSite account (requires the API key saved and this server\'s IP whitelisted for the Order API). Can be overridden per order.',
+            ],
+            [
                 'name' => 'catalog_sync_enabled',
                 'label' => 'Enable automatic catalog sync',
                 'type' => 'checkbox',
@@ -254,8 +269,23 @@ class ReliableSite extends Server
 
     public function getCheckoutConfig($product, $values = [], $settings = []): array
     {
-        return [];
+        // Dedicated-server orders need a hostname; the customer supplies it at
+        // checkout and Paymenter stores it as the `hostname` service property,
+        // which the Order API "Create Order" modal prefills. Configurable options
+        // themselves render natively (synced as ConfigOptions) and are not here.
+        return [
+            [
+                'name' => 'hostname',
+                'type' => 'text',
+                'label' => 'Hostname / server label',
+                'required' => true,
+                'placeholder' => 'server.example.com',
+                'description' => 'A hostname or label for your dedicated server.',
+                'validation' => 'string|max:255',
+            ],
+        ];
     }
+
 
     public function createServer(Service $service, $settings, $properties)
     {
@@ -420,6 +450,57 @@ class ReliableSite extends Server
         }
 
         return new ReliableSiteClient($apiKey);
+    }
+
+    /**
+     * Payment-method options for the Order API default-method dropdown.
+     *
+     * Safe to call during settings render: a successful list is cached for 10
+     * minutes, and the underlying client negative-caches auth failures (60s) so a
+     * not-yet-whitelisted server IP can't spam the API or the log on every render.
+     * The currently-saved value is always kept selectable even when the live list
+     * is empty (API unreachable), so the stored setting never silently blanks.
+     */
+    private function paymentMethodOptions(): array
+    {
+        $apiKey = $this->config('api_key');
+        $options = [];
+
+        if (!empty($apiKey)) {
+            $cacheKey = 'reliablesite.order_payment_methods.' . sha1($apiKey);
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached)) {
+                $options = $cached;
+            } else {
+                try {
+                    $options = (new OrderApiClient($apiKey))->paymentMethodOptions();
+                } catch (\Throwable $e) {
+                    $options = [];
+                }
+                // Only cache a real list — never cache "empty" (would otherwise
+                // mask the methods for 10 minutes after the IP is whitelisted).
+                if (!empty($options)) {
+                    Cache::put($cacheKey, $options, now()->addMinutes(10));
+                }
+            }
+        }
+
+        $current = trim((string) ($this->config('order_default_payment_method') ?? ''));
+        if ($current !== '' && !isset($options[$current])) {
+            $options[$current] = $current;
+        }
+
+        return $options;
+    }
+
+    public function orderClient(): OrderApiClient
+    {
+        $apiKey = $this->config('api_key');
+        if (empty($apiKey)) {
+            throw new Exception('ReliableSite API key is not configured.');
+        }
+
+        return new OrderApiClient($apiKey);
     }
 
     public function notificationRecipients(): array

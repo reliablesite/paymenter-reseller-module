@@ -47,6 +47,18 @@ class CatalogSync
             'failed' => 0,
         ];
 
+        // Refresh the global option groups + prices once from upstream before the
+        // per-product pass re-attaches them. Best-effort — never blocks the sync.
+        $module = self::resolveAnyModule();
+        if ($module) {
+            try {
+                OptionSync::clearCache();
+                OptionSync::syncGroups($module);
+            } catch (\Throwable $e) {
+                Log::warning('ReliableSite option group sync failed', ['trigger' => $trigger, 'error' => $e->getMessage()]);
+            }
+        }
+
         foreach ($tracked as $productId) {
             try {
                 $status = (new SyncProductFromCatalog((int) $productId))->handle();

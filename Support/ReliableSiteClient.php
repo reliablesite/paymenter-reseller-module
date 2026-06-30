@@ -342,6 +342,31 @@ class ReliableSiteClient
         ];
     }
 
+    /**
+     * Fetch the configurable-options feed from the inventory widget host.
+     *
+     * Mirrors {@see catalogProducts()}: a small manifest names the current
+     * content hash, then the hashed payload is fetched. Returns the group→options
+     * structure keyed by group_id:
+     *   { "577": { description, sort_order, options: [ { addon_id, description,
+     *              sort_order, pricing: {monthly,...}, setup_fees: {...} } ] }, ... }
+     */
+    public function inventoryOptions(): array
+    {
+        $manifest = $this->fetchCatalogJson('full-options-latest.json');
+        $hash = $manifest['latest_hash'] ?? null;
+        if (!$hash) {
+            throw new Exception('ReliableSite options manifest missing latest_hash');
+        }
+
+        $options = $this->fetchCatalogJson('full-options-' . $hash . '.json');
+
+        return [
+            'hash' => $hash,
+            'groups' => is_array($options) ? $options : [],
+        ];
+    }
+
     private function fetchCatalogJson(string $path): array
     {
         $response = Http::timeout(20)->acceptJson()->get(self::CATALOG_BASE . $path);
