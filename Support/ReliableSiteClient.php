@@ -383,26 +383,14 @@ class ReliableSiteClient
         return $data;
     }
 
+    /**
+     * The storage profile of a catalog row. Delegates to {@see InventoryOptions}
+     * so the admin catalog listing shows the same profile the option sync uses —
+     * the feed's own `option_profile` where present, disk types only as fallback.
+     */
     public function getProductProfile(array $product): string
     {
-        $storage = $product['storage'] ?? [];
-        if (empty($storage)) {
-            return 'standard';
-        }
-        foreach ($storage as $disk) {
-            if (strcasecmp($disk['type'] ?? '', 'NVMe') === 0) {
-                return 'efi';
-            }
-        }
-        $allHdd = true;
-        foreach ($storage as $disk) {
-            if (strcasecmp($disk['type'] ?? '', 'HDD') !== 0) {
-                $allHdd = false;
-                break;
-            }
-        }
-
-        return $allHdd ? 'storage' : 'standard';
+        return InventoryOptions::getProductProfile($product);
     }
 
     public function clearCache(): void

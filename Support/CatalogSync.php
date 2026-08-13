@@ -27,7 +27,7 @@ class CatalogSync
      * Run a full sync pass and return summary stats.
      *
      * @param  string  $trigger  Free-form label for the report ("scheduler" / "command" / "admin")
-     * @return array{total:int,updated:int,skipped_frozen:int,not_found:int,failed:int,duration_seconds:float}
+     * @return array{total:int,updated:int,skipped_frozen:int,not_found:int,failed:int,duration_seconds:float,options_changed:int,options_removed:int,options_retained:int}
      */
     public static function run(string $trigger = 'scheduler'): array
     {
@@ -45,6 +45,9 @@ class CatalogSync
             'skipped_frozen' => 0,
             'not_found' => 0,
             'failed' => 0,
+            'options_changed' => 0,
+            'options_removed' => 0,
+            'options_retained' => 0,
         ];
 
         // Refresh the global option groups + prices once from upstream before the
@@ -53,7 +56,10 @@ class CatalogSync
         if ($module) {
             try {
                 OptionSync::clearCache();
-                OptionSync::syncGroups($module);
+                $optionStats = OptionSync::syncGroups($module);
+                $stats['options_changed'] = $optionStats['changed'] ?? 0;
+                $stats['options_removed'] = $optionStats['removed'] ?? 0;
+                $stats['options_retained'] = $optionStats['retained'] ?? 0;
             } catch (\Throwable $e) {
                 Log::warning('ReliableSite option group sync failed', ['trigger' => $trigger, 'error' => $e->getMessage()]);
             }

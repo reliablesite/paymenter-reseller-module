@@ -16,6 +16,7 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Paymenter\Extensions\Servers\ReliableSite\ReliableSite;
+use Paymenter\Extensions\Servers\ReliableSite\Support\OptionSync;
 use Paymenter\Extensions\Servers\ReliableSite\Support\ProductFormatter;
 
 class SyncProductFromCatalog implements ShouldQueue
@@ -114,6 +115,21 @@ class SyncProductFromCatalog implements ShouldQueue
             ]);
         }
 
+        // Re-attach the option groups upstream assigns to this product so changes
+        // to `option_group_ids` propagate. Runs before the pricing paths so a row
+        // without pricing still gets its options; skipped for frozen products,
+        // which preserve manual customizations. Best-effort — never fails the sync.
+        if (!$priceSyncFrozen) {
+            try {
+                OptionSync::attachToProduct($product, $row);
+            } catch (\Throwable $e) {
+                Log::warning('ReliableSite option attach failed during sync', [
+                    'product_id' => $product->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
         $pricing = is_array($row['pricing'] ?? null) ? $row['pricing'] : [];
         if (!isset($pricing['monthly']) && isset($row['monthly_price'])) {
             $pricing['monthly'] = (float) $row['monthly_price'];
@@ -126,18 +142,6 @@ class SyncProductFromCatalog implements ShouldQueue
         // frozen. Stock was already updated above (operationally critical).
         if ($priceSyncFrozen) {
             return 'frozen';
-        }
-
-        // Re-attach the applicable option groups so upstream profile/build-to-order
-        // changes propagate. Best-effort; never fails the product sync. (Skipped for
-        // frozen products above, which preserve manual customizations.)
-        try {
-            \Paymenter\Extensions\Servers\ReliableSite\Support\OptionSync::attachToProduct($product, $row);
-        } catch (\Throwable $e) {
-            Log::warning('ReliableSite option attach failed during sync', [
-                'product_id' => $product->id,
-                'error' => $e->getMessage(),
-            ]);
         }
 
         // Refresh name + description from the formatter so changes upstream

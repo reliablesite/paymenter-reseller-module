@@ -22,6 +22,9 @@ class SyncReportNotification extends Notification
      *     skipped_frozen: int,
      *     not_found: int,
      *     failed: int,
+     *     options_changed: int,
+     *     options_removed: int,
+     *     options_retained: int,
      *     duration_seconds: float,
      *     ran_at: \DateTimeInterface,
      *     trigger: string
@@ -57,6 +60,16 @@ class SyncReportNotification extends Notification
             ->line('• Skipped (frozen): ' . ($s['skipped_frozen'] ?? 0))
             ->line('• Not found in upstream catalog: ' . ($s['not_found'] ?? 0))
             ->line('• Failed: ' . ($s['failed'] ?? 0));
+
+        $msg->line(' ')
+            ->line('Configurable options:')
+            ->line('• Groups / options created or repriced: ' . ($s['options_changed'] ?? 0))
+            ->line('• Withdrawn options removed: ' . ($s['options_removed'] ?? 0))
+            ->line('• Kept despite withdrawal (still selected by a service): ' . ($s['options_retained'] ?? 0));
+
+        if (($s['options_retained'] ?? 0) > 0) {
+            $msg->line('Those retained options are dropped automatically once the last service using them is gone.');
+        }
 
         if (($s['failed'] ?? 0) > 0) {
             $msg->line(' ')->line('See laravel.log for per-product failure details.');
