@@ -24,7 +24,7 @@ class ReliableSite extends Server
      * Module version, displayed read-only in the extension settings page.
      * Bump on each release.
      */
-    public const VERSION = '1.2';
+    public const VERSION = '1.5';
 
     public function boot(): void
     {
