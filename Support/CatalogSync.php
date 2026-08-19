@@ -89,6 +89,10 @@ class CatalogSync
 
         $stats['duration_seconds'] = round(microtime(true) - $startedAt, 2);
 
+        // Stock and prices just moved — drop the cached public feeds so the
+        // marketing widget and the Brian assistant stop quoting the old ones.
+        CatalogFeed::flush();
+
         self::dispatchReport($stats, $ranAt, $trigger);
 
         return $stats;

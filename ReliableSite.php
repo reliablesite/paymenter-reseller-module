@@ -12,9 +12,11 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
+use Paymenter\Extensions\Servers\ReliableSite\Http\Controllers\ChatController;
 use Paymenter\Extensions\Servers\ReliableSite\Http\Controllers\ServiceManagementController;
 use Paymenter\Extensions\Servers\ReliableSite\Http\Controllers\WidgetController;
 use Paymenter\Extensions\Servers\ReliableSite\Notifications\PendingAssignmentNotification;
+use Paymenter\Extensions\Servers\ReliableSite\Support\BrianChatSettings;
 use Paymenter\Extensions\Servers\ReliableSite\Support\OrderApiClient;
 use Paymenter\Extensions\Servers\ReliableSite\Support\ReliableSiteClient;
 
@@ -24,7 +26,7 @@ class ReliableSite extends Server
      * Module version, displayed read-only in the extension settings page.
      * Bump on each release.
      */
-    public const VERSION = '1.5';
+    public const VERSION = '1.6';
 
     public function boot(): void
     {
@@ -74,6 +76,20 @@ class ReliableSite extends Server
                 ->name('reliablesite.public.currencies');
             Route::match(['get', 'options'], 'pricing', [WidgetController::class, 'pricing'])
                 ->name('reliablesite.public.pricing');
+        });
+
+        // Public white-label sales assistant. Unauthenticated by design — the
+        // reseller API key is attached server-side — so access is gated on the
+        // configured origin allow-list plus the module's own per-visitor rate
+        // limiting inside the controller. The coarse throttle here is just a
+        // backstop against a flood reaching the AI service at all.
+        Route::prefix('api/reliablesite')->middleware(['throttle:60,1'])->group(function () {
+            // GET is matched only so the controller can answer a wrong-method
+            // call with the documented JSON 405 body instead of Laravel's HTML
+            // error page — a widget developer hitting the URL in a browser gets
+            // a useful answer rather than a stack-trace page.
+            Route::match(['get', 'post', 'options'], 'chat', [ChatController::class, 'chat'])
+                ->name('reliablesite.public.chat');
         });
 
         $this->registerSchedule();
@@ -239,6 +255,80 @@ class ReliableSite extends Server
                 'default' => 'monthly_only',
                 'description' => '"All cycles" creates a separate plan for each billing period the inventory item offers (monthly, semi-annual, annual, etc.).',
             ],
+            // ---------------------------------------------------------------
+            // Brian AI — customer-facing white-label sales assistant.
+            // Powers POST /api/reliablesite/chat. See docs/CHAT_API.md.
+            // ---------------------------------------------------------------
+            [
+                'name' => 'brian_chat_enabled',
+                'label' => 'Enable the customer-facing sales assistant',
+                'type' => 'checkbox',
+                'description' => 'Exposes POST /api/reliablesite/chat so your website can embed an AI sales assistant that speaks as your brand, quotes your prices, and links into your checkout. Your ReliableSite API key stays server-side and is never sent to the browser.',
+            ],
+            [
+                'name' => 'brian_agent_name',
+                'label' => 'Assistant name',
+                'type' => 'text',
+                'default' => 'Brian',
+                'placeholder' => 'Alex',
+                'description' => 'The name the assistant introduces itself with to your visitors.',
+            ],
+            [
+                'name' => 'brian_company_name',
+                'label' => 'Company name',
+                'type' => 'text',
+                'placeholder' => 'Example Hosting',
+                'description' => 'The company the assistant says it works for. Required when the assistant is enabled.',
+            ],
+            [
+                'name' => 'brian_currency',
+                'label' => 'Assistant quoting currency',
+                'type' => 'select',
+                'options' => $this->currencyOptions(),
+                'description' => 'Currency the assistant quotes prices in. Defaults to your store default currency.',
+            ],
+            [
+                'name' => 'brian_allowed_origins',
+                'label' => 'Allowed websites',
+                'type' => 'textarea',
+                'placeholder' => "https://www.example.com\n*.example.com",
+                'description' => 'One site per line. Only these origins may call the chat endpoint from a browser. Use *.example.com to cover every subdomain, or a single * to allow any site. Leaving this blank rejects all browser requests (server-to-server calls are unaffected).',
+            ],
+            [
+                'name' => 'brian_feed_base_url',
+                'label' => 'Catalog feed base URL',
+                'type' => 'text',
+                'default' => BrianChatSettings::defaultFeedBaseUrl(),
+                'placeholder' => 'https://store.example.com/api/reliablesite',
+                'description' => 'Where the AI reads your live prices and stock — the base of this install\'s catalog endpoints. Leave blank to use this install automatically. Must be a public https:// address, since the AI service fetches it over the internet; an internal or http:// URL means replies come back with no prices and no purchase links.',
+            ],
+            [
+                'name' => 'brian_rate_limit',
+                'label' => 'Messages per visitor',
+                'type' => 'number',
+                'default' => 20,
+                'description' => 'How many messages one visitor may send inside the window below before being throttled.',
+            ],
+            [
+                'name' => 'brian_rate_window',
+                'label' => 'Visitor rate-limit window (seconds)',
+                'type' => 'number',
+                'default' => 600,
+                'description' => 'Length of the per-visitor throttle window. 600 = ten minutes.',
+            ],
+            [
+                'name' => 'brian_daily_cap',
+                'label' => 'Store-wide daily message cap',
+                'type' => 'number',
+                'default' => 0,
+                'description' => 'Optional ceiling on total assistant messages across your whole site per day (UTC). 0 disables the cap.',
+            ],
+            [
+                'name' => 'brian_trust_proxy',
+                'label' => 'This install sits behind Cloudflare or a reverse proxy',
+                'type' => 'checkbox',
+                'description' => 'Read the visitor IP from CF-Connecting-IP / X-Forwarded-For when rate limiting. Without this, every visitor behind the proxy shares one bucket and they collectively trip the per-visitor limit. Only turn on when a proxy really is in front — a direct client can forge those headers.',
+            ],
         ];
     }
 
@@ -249,6 +339,29 @@ class ReliableSite extends Server
         } catch (\Throwable $e) {
             return [];
         }
+    }
+
+    /**
+     * Currency choices for the assistant's quoting currency, keyed by ISO code.
+     * Falls back to the store default alone if the table can't be read (which
+     * happens while the settings page renders during a failed migration).
+     */
+    private function currencyOptions(): array
+    {
+        try {
+            $options = \App\Models\Currency::orderBy('code')
+                ->pluck('code', 'code')
+                ->toArray();
+        } catch (\Throwable $e) {
+            $options = [];
+        }
+
+        $default = strtoupper((string) config('settings.default_currency'));
+        if ($default !== '' && !isset($options[$default])) {
+            $options[$default] = $default;
+        }
+
+        return $options;
     }
 
     public function testConfig(): bool|string
