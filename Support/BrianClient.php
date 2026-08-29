@@ -49,7 +49,7 @@ class BrianClient
      * ReliableSite either recognises a `paymenter` platform or accepts explicit
      * feed URLs. See docs/CHAT_API.md.
      */
-    public const BILLING_PLATFORM = 'whmcs';
+    public const BILLING_PLATFORM = 'paymenter';
 
     public function __construct(private readonly string $apiKey) {}
 
