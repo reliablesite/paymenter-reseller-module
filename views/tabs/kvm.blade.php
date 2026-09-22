@@ -6,6 +6,21 @@
         </p>
     </div>
 
+    @if (($server['instantKvmAvailable'] ?? null) === true
+        && (string) ($server['serverId'] ?? '') === (string) $serverId
+        && strtolower((string) ($server['status'] ?? '')) === 'active'
+        && $service->status === \App\Models\Service::STATUS_ACTIVE)
+        <div class="rounded-lg border border-neutral bg-background-secondary p-4 space-y-3">
+            <h4 class="font-semibold">Instant KVM</h4>
+            <p class="text-sm">Open the browser console in a new tab. It uses your current public IP and fills the entire tab.</p>
+            <a href="{{ route('reliablesite.instant-kvm.client.page', $service) }}" target="_blank" rel="noopener noreferrer"
+               class="inline-flex items-center px-4 py-2 rounded text-white text-sm"
+               style="background-color:#1d4ed8;min-height:44px;max-width:100%;white-space:normal">Launch Instant KVM ↗</a>
+        </div>
+    @else
+        <p class="text-sm">Instant KVM is not available for this server.</p>
+    @endif
+
     <template x-if="kvmError">
         <div class="p-3 rounded border border-red-500/40 bg-red-500/10 text-red-200 text-sm" x-text="kvmError"></div>
     </template>

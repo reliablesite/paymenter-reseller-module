@@ -135,6 +135,7 @@ class ReliableSiteServersPage extends Page implements HasActions, HasTable
         return ActionGroup::make([
             $this->powerOnAction(),
             $this->powerOffAction(),
+            $this->instantKvmAction(),
             $this->enableKvmAction(),
             $this->disableKvmAction(),
             $this->setMacAction(),
@@ -177,6 +178,20 @@ class ReliableSiteServersPage extends Page implements HasActions, HasTable
                 fn ($module, $serverId) => $module->client()->powerOff($serverId),
                 'Power off requested.'
             ));
+    }
+
+    private function instantKvmAction(): Action
+    {
+        return Action::make('instantKvm')
+            ->label('Launch Instant KVM')
+            ->icon('ri-terminal-box-line')
+            ->url(fn ($record) => route('reliablesite.instant-kvm.admin.page', $record['_assigned_service']))
+            ->openUrlInNewTab()
+            ->visible(fn ($record) => Auth::user()?->hasPermission('admin.services.update')
+                && ($record['instantKvmAvailable'] ?? null) === true
+                && !empty($record['serverId'])
+                && strtolower((string) ($record['status'] ?? '')) === 'active'
+                && ($record['_assigned_service'] ?? null)?->status === Service::STATUS_ACTIVE);
     }
 
     private function enableKvmAction(): Action

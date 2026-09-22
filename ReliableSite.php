@@ -92,6 +92,16 @@ class ReliableSite extends Server
                 ->name('reliablesite.public.chat');
         });
 
+        foreach (['client' => 'services/{service}/reliablesite/instant-kvm', 'admin' => 'reliablesite/admin/services/{service}/instant-kvm'] as $audience => $prefix) {
+            Route::middleware([\Paymenter\Extensions\Servers\ReliableSite\Http\Middleware\InstantKvmHeaders::class, 'web', 'auth'])
+                ->prefix($prefix)->group(function () use ($audience) {
+                    Route::get('/', [\Paymenter\Extensions\Servers\ReliableSite\Http\Controllers\InstantKvmController::class, $audience . 'Page'])
+                        ->name('reliablesite.instant-kvm.' . $audience . '.page');
+                    Route::post('launch', [\Paymenter\Extensions\Servers\ReliableSite\Http\Controllers\InstantKvmController::class, $audience . 'Launch'])
+                        ->middleware('throttle:5,1')->name('reliablesite.instant-kvm.' . $audience . '.launch');
+                });
+        }
+
         $this->registerSchedule();
     }
 
@@ -167,6 +177,13 @@ class ReliableSite extends Server
                 'description' => 'API key from your ReliableSite reseller management interface.',
                 'required' => true,
                 'encrypted' => true,
+            ],
+            [
+                'name' => 'instant_kvm_origins',
+                'label' => 'Instant KVM provider origins',
+                'type' => 'textarea',
+                'default' => 'https://kvmproxy-ny1.reliablesite.net',
+                'description' => 'Exact HTTPS provider origins, one per line; no wildcards, paths or credentials. Confirm each location with ReliableSite. Blank permits only the tested New York provider. These hosts execute privileged JavaScript in the console tab.',
             ],
             [
                 'name' => 'admin_notify_enabled',
