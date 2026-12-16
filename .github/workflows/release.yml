@@ -17,7 +17,24 @@ jobs:
 
       - name: Extract version from tag
         id: version
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        shell: python
+        run: |
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ['GITHUB_REF_NAME']
+          if not re.fullmatch(r'v[0-9]+(?:\.[0-9]+){1,2}(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?', tag):
+              raise SystemExit('Invalid version tag')
+          version = tag[1:]
+          module = Path('ReliableSite.php')
+          source = module.read_text()
+          updated, count = re.subn(r"public const VERSION = '[^']*';", f"public const VERSION = '{version}';", source)
+          if count != 1:
+              raise SystemExit('Expected exactly one module VERSION constant')
+          module.write_text(updated)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'VERSION={version}\n')
 
       - name: Package into zip
         run: |
