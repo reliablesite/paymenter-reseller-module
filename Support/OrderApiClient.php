@@ -222,7 +222,8 @@ class OrderApiClient
         $response = Http::timeout(15)
             ->connectTimeout(5)
             ->acceptJson()
-            ->withHeaders(['Content-Length' => '0'])
+            // Keep query-only authentication bodyless under Laravel's JSON defaults.
+            ->withBody('', 'application/json')
             ->post(self::API_BASE . 'Login/Token?' . http_build_query(['apiKey' => $this->apiKey]));
 
         $parsed = $response->json();

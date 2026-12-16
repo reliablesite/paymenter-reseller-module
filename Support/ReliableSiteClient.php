@@ -485,7 +485,9 @@ class ReliableSiteClient
     private function fetchToken(): string
     {
         $response = Http::timeout(15)
-            ->withHeaders(['Content-Length' => '0'])
+            // Laravel's default JSON POST body is [], not an empty stream.
+            // Send an explicit empty body so Guzzle can frame this query-only request.
+            ->withBody('', 'application/json')
             ->post(self::API_BASE . 'Login/Token?ApiKey=' . urlencode($this->apiKey));
 
         $parsed = $response->json();
